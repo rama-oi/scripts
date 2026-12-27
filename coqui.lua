@@ -360,7 +360,7 @@ local list = {
 }
 -- User Data :: END
 
-local function getTerminalSize()
+local function get_terminal_size()
     local handle = io.popen("stty size")
     local result = handle:read("*a")
     handle:close()
@@ -370,50 +370,175 @@ local function getTerminalSize()
     return tonumber(height), tonumber(width)
 end
 
-local height, width = getTerminalSize()
-local separator = "-"
-local help = "[↑↓]  [^s]  [^0-9]"
-local current_index = 0
+local height, width = get_terminal_size()
+local separator = "─"
+local help = "[↑↓]  [^s]  [^0-9]  [:esc]"
+local current_index = 1
+local current_list = 0
 local running = true
+local query = ""
 
-local function handle_input()
+local function read_key()
     local key = io.read(1)
 
-    if key == "\27" then
-        running = false
+    if not key then
+        return nil
     end
+
+    if key == "\27" then
+        local next_key = io.read(1)
+
+        if next_key == "[" then
+            local direction = io.read(1)
+
+            if direction == "A" then return "UP" end
+            if direction == "B" then return "DOWN" end
+            if direction == "C" then return "RIGHT" end
+            if direction == "D" then return "LEFT" end
+        end
+
+        return "ESC"
+    end
+
+    local byte = key:byte()
+
+    if byte >= 0 and byte <= 9 then
+        return "CTRL_" .. tostring(byte)
+    end
+
+    return key
+end
+
+local function handle_input()
+    local key = read_key()
+
+    if not key then
+        return
+    end
+
+    if key == "ESC" then
+        running = false
+    elseif key == "UP" then
+        current_index = math.max(1, current_index - 1)
+    elseif key == "DOWN" then
+        current_index = current_index + 1
+    elseif key:match("^CTRL_") then
+        current_list = tonumber(key:match("%d"))
+        current_index = 1
+        query = ""
+    elseif key and #key == 1 then
+        if key == "\127" then
+            query = query:sub(1, -2)
+        elseif key:match("%g") or key == " " then
+            query = query .. key
+        end
+    end
+
+    local entries = list[current_list] or {}
+    current_index = math.min(current_index, #entries)
 end
 
 local function clear()
     io.write("\27[2J\27[H")
-    -- io.flush()
+end
+
+local function clear_line(row)
+    io.write("\27[" .. row .. ";1H\27[2K")
+end
+
+local function render_filter()
+    local label = "Filter: "
+    local padding = math.max(0, width - #label - #query - 6)
+
+    clear_line(1)
+    clear_line(2)
+    io.write(" ┌" .. string.rep(separator, width - 4) .. "┐ ")
+
+    clear_line(3)
+    io.write(
+        " │ " ..
+        "\27[35m" .. label .. "\27[37m" .. query ..
+        string.rep(" ", padding) ..
+        " │ "
+    )
+
+    clear_line(4)
+    io.write(" └" .. string.rep(separator, width - 4) .. "┘ ")
+end
+
+local function render_footer()
+    clear_line(height - 1)
+    io.write("  " .. string.rep(separator, width - 4))
+
+    io.write("\27[33m")
+
+    clear_line(height)
+    io.write("  " .. help)
+
+    io.write("\27[37m")
 end
 
 local function render()
-    for _, entries in pairs(list) do
-        for _, item in pairs(entries) do
-            if item.title then
-                print(" " .. string.rep(separator, 6) .. " " .. item.title)
-            else
-                print(" " .. item.label)
-            end
+    io.write("\27[1m")
+
+    render_filter()
+
+    local row = 5
+    local entries = list[current_list] or {}
+
+    for index, item in ipairs(entries) do
+        if row >= height - 2 then
+            break
         end
+
+        clear_line(row)
+
+        local selected = index == current_index
+
+        local content
+
+        if item.title then
+            content = string.rep("-", 6) .. " " .. item.title .. string.rep(" ", (width - #item.title - 10))
+        else
+            content = item.label .. string.rep(" ", (width - #item.label - 3))
+        end
+
+        if selected then
+            io.write(" " .. "\27[30;45m" .. " " .. content)
+        else
+            io.write("  " .. content)
+        end
+
+
+        if selected then
+            io.write("\27[0m")
+        end
+
+        row = row + 1
     end
 
-    io.write("\27[" .. height - 1 .. ";1H")
-    print(" " .. string.rep(separator, width - 2))
-    print(" " .. help)
+    while row < height - 1 do
+        clear_line(row)
+        row = row + 1
+    end
 
-    -- io.flush()
+    render_footer()
+
+    io.flush()
 end
 
-clear()
-os.execute("stty -echo -icanon min 1 time 0")
+local function main()
+    clear()
 
-while running do
-    render()
-    handle_input()
+    os.execute("stty -echo -icanon min 0 time 1")
+
+    while running do
+        render()
+        handle_input()
+    end
+
+    os.execute("stty sane")
+    clear()
 end
 
-os.execute("stty sane")
-os.execute("clear")
+main()
