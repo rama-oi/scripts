@@ -619,16 +619,23 @@ local function clear_line(row)
     io.write("\27[" .. row .. ";1H\27[2K")
 end
 
+
 local function handle_input()
     local key = read_key()
     if not key then return end
 
+    local _, rows = get_filtered_entries()
+    local count = #rows
+
     if key == "ESC" then
         running = false
+
     elseif key == "UP" then
         current_index = current_index - 1
+
     elseif key == "DOWN" then
         current_index = current_index + 1
+
     elseif key == "LEFT" or key == "RIGHT" then
         local indices = get_list_indices()
         local position = 1
@@ -650,23 +657,27 @@ local function handle_input()
         current_index = 1
         scroll_offset = 0
         query = ""
-    elseif key == "\r" or key == "\n" then
-        local filtered = get_filtered_entries()
-        local item = filtered[current_index]
 
-        if item and item.cmd then
+    elseif key == "\r" or key == "\n" then
+        local row = rows[current_index]
+
+        if row and row.item and row.item.cmd then
             os.execute("stty sane")
             clear()
+
             os.execute(
-                "nohup " .. item.cmd .. " >/dev/null 2>&1 &"
+                "nohup " .. row.item.cmd .. " >/dev/null 2>&1 &"
             )
+
             os.exit(0)
         end
+
     elseif #key == 1 then
         if key == "\127" or key == "\8" then
             query = query:sub(1, -2)
             current_index = 1
             scroll_offset = 0
+
         elseif key:match("%g") or key == " " then
             query = query .. key
             current_index = 1
@@ -674,8 +685,8 @@ local function handle_input()
         end
     end
 
-    local filtered = get_filtered_entries()
-    local count = #filtered
+    local _, updated_rows = get_filtered_entries()
+    count = #updated_rows
 
     if count > 0 then
         current_index = (current_index - 1) % count + 1
@@ -711,25 +722,26 @@ local function render_footer()
     io.write()
 
     clear_line(height - 1)
-    io.write("  " .. "\27[34m" .. help .. "\27[0m")
+    io.write("  " .. "\27[35m" .. help .. "\27[0m")
 
     clear_line(height)
 end
 
 local function render()
+    update_terminal_size()
+
+    if not height or not width or height < 8 or width < 20 then
+        return
+    end
+
+    clear()
+
     render_filter()
 
     local filtered, rows = get_filtered_entries()
 
     local visible_rows = math.max(1, height - 7)
-    local selected_row = nil
-
-    for index, row in ipairs(rows) do
-        if row.entry_index == current_index then
-            selected_row = index
-            break
-        end
-    end
+    local selected_row = current_index
 
     if selected_row then
         if selected_row > scroll_offset + visible_rows then
@@ -752,7 +764,7 @@ local function render()
         clear_line(screen_row)
 
         local content
-        local selected = row.entry_index == current_index
+        local selected = index == current_index
 
         if row.calculation then
             content = "\27[32m" .. row.label .. "\27[0m"
@@ -764,7 +776,7 @@ local function render()
 
         local padding = math.max(0, width - #content - 3)
 
-        if selected then
+        if selected and not row.calculation then
             io.write(
                 " " .. "\27[30;1;45m" ..
                 " " .. content ..
