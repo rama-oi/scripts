@@ -14,7 +14,6 @@ local list = {
             label = "LibreWolf",
             cmd = "librewolf"
         },
-
         { title = "Utilities" },
         {
             label = "Disks",
@@ -361,16 +360,20 @@ local list = {
 -- User Data :: END
 
 local function get_terminal_size()
-    local handle = io.popen("stty size")
+    local handle = io.popen("stty size 2>/dev/null")
+    if not handle then return nil, nil end
+
     local result = handle:read("*a")
     handle:close()
+
+    if not result then return nil, nil end
 
     local height, width = result:match("(%d+)%s+(%d+)")
 
     return tonumber(height), tonumber(width)
 end
 
-local height, width = get_terminal_size()
+local height, width = 0, 0
 local separator = "─"
 local help = "[↑↓]  [←→]  [:esc]"
 local current_index = 1
@@ -379,6 +382,18 @@ local current_list = 0
 local running = true
 local query = ""
 local expression_parser
+
+local function update_terminal_size()
+    local new_height, new_width = get_terminal_size()
+
+    if new_height and new_width then
+        height = new_height
+        width = new_width
+        return true
+    end
+
+    return false
+end
 
 local function get_list_indices()
     local indices = {}
@@ -690,13 +705,15 @@ local function render_filter()
 end
 
 local function render_footer()
-    clear_line(height - 1)
+    clear_line(height - 2)
     io.write("  " .. string.rep(separator, width - 4))
 
     io.write()
 
-    clear_line(height)
+    clear_line(height - 1)
     io.write("  " .. "\27[34m" .. help .. "\27[0m")
+
+    clear_line(height)
 end
 
 local function render()
@@ -777,11 +794,21 @@ local function render()
 end
 
 local function main()
-    clear()
-
     os.execute("stty -echo -icanon min 0 time 1")
 
+    update_terminal_size()
+    clear()
+
     while running do
+        local old_height = height
+        local old_width = width
+
+        update_terminal_size()
+
+        if height ~= old_height or width ~= old_width then
+            clear()
+        end
+
         render()
         handle_input()
     end
