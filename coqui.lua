@@ -378,6 +378,7 @@ local scroll_offset = 0
 local current_list = 0
 local running = true
 local query = ""
+local expression_parser
 
 local function get_list_indices()
     local indices = {}
@@ -389,6 +390,179 @@ local function get_list_indices()
     table.sort(indices)
 
     return indices
+end
+
+local function calculate(expression)
+    local tokens = {}
+    local position = 1
+
+    while position <= #expression do
+        local char = expression:sub(position, position)
+
+        if char:match("%s") then
+            position = position + 1
+        elseif char:match("[%d.]") then
+            local number = expression:match(
+                "^%d+%.?%d*",
+                position
+            )
+
+            if not number then
+                number = expression:match(
+                    "^%.%d+",
+                    position
+                )
+            end
+
+            if not number then return nil end
+
+            table.insert(tokens, tonumber(number))
+            position = position + #number
+        elseif char:match("[%+%-%*/%(%)%^]") then
+            table.insert(tokens, char)
+            position = position + 1
+        else
+            return nil
+        end
+    end
+
+    local index = 1
+
+    local function primary()
+        local token = tokens[index]
+
+        if token == "-" then
+            index = index + 1
+            return -primary()
+        elseif token == "+" then
+            index = index + 1
+            return primary()
+        elseif token == "(" then
+            index = index + 1
+
+            local value = expression_parser()
+
+            if tokens[index] ~= ")" then
+                error("Missing closing parenthesis")
+            end
+
+            index = index + 1
+            return value
+        elseif type(token) == "number" then
+            index = index + 1
+            return token
+        end
+
+        error("Invalid expression")
+    end
+
+    local function power()
+        local value = primary()
+
+        if tokens[index] == "^" then
+            index = index + 1
+            value = value ^ power()
+        end
+
+        return value
+    end
+
+    local function term()
+        local value = power()
+
+        while tokens[index] == "*" or tokens[index] == "/" do
+            local operator = tokens[index]
+            index = index + 1
+
+            local right = power()
+
+            if operator == "*" then
+                value = value * right
+            else
+                if right == 0 then error("Division by zero") end
+                value = value / right
+            end
+        end
+
+        return value
+    end
+
+    expression_parser = function()
+        local value = term()
+
+        while tokens[index] == "+" or tokens[index] == "-" do
+            local operator = tokens[index]
+            index = index + 1
+
+            local right = term()
+
+            if operator == "+" then
+                value = value + right
+            else
+                value = value - right
+            end
+        end
+
+        return value
+    end
+
+    local ok, result = pcall(expression_parser)
+
+    if not ok or index <= #tokens then
+        return nil
+    end
+
+    if result ~= result or result == math.huge or result == -math.huge then
+        return nil
+    end
+
+    return result
+end
+
+local function get_filtered_entries()
+    local entries = list[current_list] or {}
+    local filtered = {}
+    local rows = {}
+
+    local section = nil
+    local last_section = nil
+
+    local calculation = calculate(query)
+
+    if calculation ~= nil then
+        table.insert(rows, {
+            label = "= " .. tostring(calculation),
+            calculation = true
+        })
+    end
+
+    for _, item in ipairs(entries) do
+        if item.title then
+            section = item.title
+        elseif item.label and item.cmd then
+            local matches = query == ""
+                or item.label:lower():find(query:lower(), 1, true)
+
+            if matches then
+                table.insert(filtered, item)
+
+                if section and section ~= last_section then
+                    table.insert(rows, {
+                        title = section
+                    })
+
+                    last_section = section
+                end
+
+                table.insert(rows, {
+                    item = item,
+                    entry_index = #filtered
+                })
+            end
+        end
+    end
+
+    return filtered, rows
 end
 
 local function read_key()
@@ -422,6 +596,14 @@ local function read_key()
     return key
 end
 
+local function clear()
+    io.write("\27[2J\27[H")
+end
+
+local function clear_line(row)
+    io.write("\27[" .. row .. ";1H\27[2K")
+end
+
 local function handle_input()
     local key = read_key()
     if not key then return end
@@ -453,38 +635,38 @@ local function handle_input()
         current_index = 1
         scroll_offset = 0
         query = ""
+    elseif key == "\r" or key == "\n" then
+        local filtered = get_filtered_entries()
+        local item = filtered[current_index]
+
+        if item and item.cmd then
+            os.execute("stty sane")
+            clear()
+            os.execute(
+                "nohup " .. item.cmd .. " >/dev/null 2>&1 &"
+            )
+            os.exit(0)
+        end
     elseif #key == 1 then
-        if key == "\127" then
+        if key == "\127" or key == "\8" then
             query = query:sub(1, -2)
+            current_index = 1
+            scroll_offset = 0
         elseif key:match("%g") or key == " " then
             query = query .. key
+            current_index = 1
+            scroll_offset = 0
         end
     end
 
-    local entries = list[current_list] or {}
-    local count = #entries
-    local visible_rows = math.max(1, height - 7)
+    local filtered = get_filtered_entries()
+    local count = #filtered
 
     if count > 0 then
         current_index = (current_index - 1) % count + 1
-
-        if current_index > scroll_offset + visible_rows then
-            scroll_offset = current_index - visible_rows
-        elseif current_index <= scroll_offset then
-            scroll_offset = current_index - 1
-        end
     else
         current_index = 1
-        scroll_offset = 0
     end
-end
-
-local function clear()
-    io.write("\27[2J\27[H")
-end
-
-local function clear_line(row)
-    io.write("\27[" .. row .. ";1H\27[2K")
 end
 
 local function render_filter()
@@ -520,42 +702,68 @@ end
 local function render()
     render_filter()
 
-    local row = 5
-    local entries = list[current_list] or {}
+    local filtered, rows = get_filtered_entries()
 
-    local visible_rows = height - 7
+    local visible_rows = math.max(1, height - 7)
+    local selected_row = nil
+
+    for index, row in ipairs(rows) do
+        if row.entry_index == current_index then
+            selected_row = index
+            break
+        end
+    end
+
+    if selected_row then
+        if selected_row > scroll_offset + visible_rows then
+            scroll_offset = selected_row - visible_rows
+        elseif selected_row <= scroll_offset then
+            scroll_offset = selected_row - 1
+        end
+    else
+        scroll_offset = 0
+    end
+
     local first = scroll_offset + 1
-    local last = math.min(first + visible_rows - 1, #entries)
+    local last = math.min(first + visible_rows - 1, #rows)
+
+    local screen_row = 5
 
     for index = first, last do
-        local item = entries[index]
+        local row = rows[index]
 
-        clear_line(row)
+        clear_line(screen_row)
 
-        local selected = index == current_index
         local content
+        local selected = row.entry_index == current_index
 
-        if item.title then
-            content = string.rep("-", 6) .. " " .. item.title
+        if row.calculation then
+            content = "\27[32m" .. row.label .. "\27[0m"
+        elseif row.title then
+            content = string.rep("-", 6) .. " " .. row.title
         else
-            content = item.label
+            content = row.item.label
         end
 
         local padding = math.max(0, width - #content - 3)
-        content = content .. string.rep(" ", padding)
 
         if selected then
-            io.write(" " .. "\27[30;1;45m" .. " " .. content .. "\27[0m")
+            io.write(
+                " " .. "\27[30;1;45m" ..
+                " " .. content ..
+                string.rep(" ", padding) ..
+                "\27[0m"
+            )
         else
-            io.write("  " .. content)
+            io.write("  " .. content .. string.rep(" ", padding))
         end
 
-        row = row + 1
+        screen_row = screen_row + 1
     end
 
-    while row < height - 1 do
-        clear_line(row)
-        row = row + 1
+    while screen_row < height - 1 do
+        clear_line(screen_row)
+        screen_row = screen_row + 1
     end
 
     render_footer()
