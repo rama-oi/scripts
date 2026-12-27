@@ -629,13 +629,10 @@ local function handle_input()
 
     if key == "ESC" then
         running = false
-
     elseif key == "UP" then
         current_index = current_index - 1
-
     elseif key == "DOWN" then
         current_index = current_index + 1
-
     elseif key == "LEFT" or key == "RIGHT" then
         local indices = get_list_indices()
         local position = 1
@@ -657,7 +654,6 @@ local function handle_input()
         current_index = 1
         scroll_offset = 0
         query = ""
-
     elseif key == "\r" or key == "\n" then
         local row = rows[current_index]
 
@@ -665,19 +661,17 @@ local function handle_input()
             os.execute("stty sane")
             clear()
 
-            os.execute(
-                "nohup " .. row.item.cmd .. " >/dev/null 2>&1 &"
-            )
+            local quoted = "'" .. row.item.cmd:gsub("'", "'\\''") .. "'"
+
+            os.execute("swaymsg exec -- " .. quoted .. " >/dev/null 2>&1")
 
             os.exit(0)
         end
-
     elseif #key == 1 then
         if key == "\127" or key == "\8" then
             query = query:sub(1, -2)
             current_index = 1
             scroll_offset = 0
-
         elseif key:match("%g") or key == " " then
             query = query .. key
             current_index = 1
