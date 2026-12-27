@@ -1,3 +1,4 @@
+-- User Data :: BEGIN
 local list = {
     [0] = {
         { title = "Browsers" },
@@ -357,19 +358,62 @@ local list = {
         },
     },
 }
+-- User Data :: END
 
-local separator = "------"
+local function getTerminalSize()
+    local handle = io.popen("stty size")
+    local result = handle:read("*a")
+    handle:close()
+
+    local height, width = result:match("(%d+)%s+(%d+)")
+
+    return tonumber(height), tonumber(width)
+end
+
+local height, width = getTerminalSize()
+local separator = "-"
+local help = "[↑↓]  [^s]  [^0-9]"
+local current_index = 0
+local running = true
+
+local function handle_input()
+    local key = io.read(1)
+
+    if key == "\27" then
+        running = false
+    end
+end
+
+local function clear()
+    io.write("\27[2J\27[H")
+    -- io.flush()
+end
 
 local function render()
     for _, entries in pairs(list) do
         for _, item in pairs(entries) do
             if item.title then
-                print(separator .. " " .. item.title)
+                print(" " .. string.rep(separator, 6) .. " " .. item.title)
             else
-                print(item.label)
+                print(" " .. item.label)
             end
         end
     end
+
+    io.write("\27[" .. height - 1 .. ";1H")
+    print(" " .. string.rep(separator, width - 2))
+    print(" " .. help)
+
+    -- io.flush()
 end
 
-render()
+clear()
+os.execute("stty -echo -icanon min 1 time 0")
+
+while running do
+    render()
+    handle_input()
+end
+
+os.execute("stty sane")
+os.execute("clear")
