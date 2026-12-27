@@ -372,11 +372,24 @@ end
 
 local height, width = get_terminal_size()
 local separator = "─"
-local help = "[↑↓]  [^s]  [^0-9]  [:esc]"
+local help = "[↑↓]  [←→]  [:esc]"
 local current_index = 1
+local scroll_offset = 0
 local current_list = 0
 local running = true
 local query = ""
+
+local function get_list_indices()
+    local indices = {}
+
+    for index in pairs(list) do
+        table.insert(indices, index)
+    end
+
+    table.sort(indices)
+
+    return indices
+end
 
 local function read_key()
     local key = io.read(1)
@@ -411,22 +424,36 @@ end
 
 local function handle_input()
     local key = read_key()
-
-    if not key then
-        return
-    end
+    if not key then return end
 
     if key == "ESC" then
         running = false
     elseif key == "UP" then
-        current_index = math.max(1, current_index - 1)
+        current_index = current_index - 1
     elseif key == "DOWN" then
         current_index = current_index + 1
-    elseif key:match("^CTRL_") then
-        current_list = tonumber(key:match("%d"))
+    elseif key == "LEFT" or key == "RIGHT" then
+        local indices = get_list_indices()
+        local position = 1
+
+        for i, index in ipairs(indices) do
+            if index == current_list then
+                position = i
+                break
+            end
+        end
+
+        if key == "LEFT" then
+            position = (position - 2) % #indices + 1
+        else
+            position = position % #indices + 1
+        end
+
+        current_list = indices[position]
         current_index = 1
+        scroll_offset = 0
         query = ""
-    elseif key and #key == 1 then
+    elseif #key == 1 then
         if key == "\127" then
             query = query:sub(1, -2)
         elseif key:match("%g") or key == " " then
@@ -435,7 +462,21 @@ local function handle_input()
     end
 
     local entries = list[current_list] or {}
-    current_index = math.min(current_index, #entries)
+    local count = #entries
+    local visible_rows = math.max(1, height - 7)
+
+    if count > 0 then
+        current_index = (current_index - 1) % count + 1
+
+        if current_index > scroll_offset + visible_rows then
+            scroll_offset = current_index - visible_rows
+        elseif current_index <= scroll_offset then
+            scroll_offset = current_index - 1
+        end
+    else
+        current_index = 1
+        scroll_offset = 0
+    end
 end
 
 local function clear()
@@ -457,7 +498,7 @@ local function render_filter()
     clear_line(3)
     io.write(
         " │ " ..
-        "\27[35m" .. label .. "\27[37m" .. query ..
+        "\27[35m" .. label .. "\27[0m" .. query ..
         string.rep(" ", padding) ..
         " │ "
     )
@@ -470,48 +511,43 @@ local function render_footer()
     clear_line(height - 1)
     io.write("  " .. string.rep(separator, width - 4))
 
-    io.write("\27[33m")
+    io.write()
 
     clear_line(height)
-    io.write("  " .. help)
-
-    io.write("\27[37m")
+    io.write("  " .. "\27[34m" .. help .. "\27[0m")
 end
 
 local function render()
-    io.write("\27[1m")
-
     render_filter()
 
     local row = 5
     local entries = list[current_list] or {}
 
-    for index, item in ipairs(entries) do
-        if row >= height - 2 then
-            break
-        end
+    local visible_rows = height - 7
+    local first = scroll_offset + 1
+    local last = math.min(first + visible_rows - 1, #entries)
+
+    for index = first, last do
+        local item = entries[index]
 
         clear_line(row)
 
         local selected = index == current_index
-
         local content
 
         if item.title then
-            content = string.rep("-", 6) .. " " .. item.title .. string.rep(" ", (width - #item.title - 10))
+            content = string.rep("-", 6) .. " " .. item.title
         else
-            content = item.label .. string.rep(" ", (width - #item.label - 3))
+            content = item.label
         end
 
+        local padding = math.max(0, width - #content - 3)
+        content = content .. string.rep(" ", padding)
+
         if selected then
-            io.write(" " .. "\27[30;45m" .. " " .. content)
+            io.write(" " .. "\27[30;1;45m" .. " " .. content .. "\27[0m")
         else
             io.write("  " .. content)
-        end
-
-
-        if selected then
-            io.write("\27[0m")
         end
 
         row = row + 1
@@ -523,6 +559,11 @@ local function render()
     end
 
     render_footer()
+
+    local cursor_col = math.min(4 + #("Filter: ") + #query, width - 2)
+
+    io.write("\27[3;" .. cursor_col .. "H")
+    io.write("\27[?25h")
 
     io.flush()
 end
