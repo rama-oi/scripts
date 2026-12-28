@@ -207,11 +207,15 @@ local function get_processes()
         end
     end
 
-    table.sort(result, function(a, b)
+    return result
+end
+
+-- Stable CPU sorting
+
+local function sort_processes()
+    table.sort(processes, function(a, b)
         return a.cpu > b.cpu
     end)
-
-    return result
 end
 
 -- String formatting
@@ -256,10 +260,7 @@ local function update_scroll()
         return
     end
 
-    selected = math.max(
-        1,
-        math.min(selected, #processes)
-    )
+    selected = math.max(1, math.min(selected, #processes))
 
     if selected < scroll then
         scroll = selected
@@ -269,15 +270,9 @@ local function update_scroll()
         scroll = selected - visible + 1
     end
 
-    local max_scroll = math.max(
-        1,
-        #processes - visible + 1
-    )
+    local max_scroll = math.max(1, #processes - visible + 1)
 
-    scroll = math.max(
-        1,
-        math.min(scroll, max_scroll)
-    )
+    scroll = math.max(1, math.min(scroll, max_scroll))
 end
 
 local function move_selection(amount)
@@ -376,19 +371,16 @@ local function render()
     -- Column widths
 
     local pid_w = 8
-    local name_w = 18
+    local name_w = 25
     local thread_w = 9
-    local user_w = 12
+    local user_w = 16
     local memb_w = 11
     local cpu_w = 8
 
     local fixed = pid_w + name_w + thread_w
         + user_w + memb_w + cpu_w + 6
 
-    local command_w = math.max(
-        1,
-        safe_width - fixed
-    )
+    local command_w = math.max(1, safe_width - fixed)
 
     -- Fixed table headings
 
@@ -403,10 +395,7 @@ local function render()
         pad("COMMAND", command_w)
     )
 
-    print_at(
-        4,
-        C.accent .. headings .. C.reset
-    )
+    print_at(4, C.accent .. headings .. C.reset)
 
     separator(5)
 
@@ -426,24 +415,38 @@ local function render()
                 cpu_color = C.yellow
             end
 
-            local row = string.format(
-                "%s %s %s %s %s %s%s%s %s",
-                pad(p.pid, pid_w),
-                pad(p.name, name_w),
-                pad(p.threads, thread_w),
-                pad(p.user, user_w),
-                pad(string.format("%.1f MB", p.memb), memb_w),
-                cpu_color,
-                pad(string.format("%.2f", p.cpu), cpu_w),
-                C.reset,
-                pad(p.command, command_w)
+            local prefix =
+                pad(p.pid, pid_w) .. " " ..
+                pad(p.name, name_w) .. " " ..
+                pad(p.threads, thread_w) .. " " ..
+                pad(p.user, user_w) .. " " ..
+                pad(string.format("%.1f MB", p.memb), memb_w) .. " "
+
+            local cpu_text = pad(
+                string.format("%.2f", p.cpu),
+                cpu_w
             )
+
+            local command_text = " " .. pad(p.command, command_w)
+
+            local row =
+                prefix ..
+                cpu_color .. cpu_text .. C.reset ..
+                command_text
+
+            -- Highlight the entire row, including COMMAND.
+            -- Reset CPU color before applying the selection style.
 
             if index == selected then
                 print_at(
                     screen_row,
                     C.selected ..
-                    pad(row, safe_width) ..
+                    pad(
+                        prefix ..
+                        cpu_text ..
+                        command_text,
+                        safe_width
+                    ) ..
                     C.reset
                 )
             else
@@ -470,13 +473,13 @@ end
 
 local function main()
     terminal_setup()
-
     io.write("\27[?25l")
 
     load_users()
     cpu_count = get_cpu_count()
 
     processes = get_processes()
+    sort_processes()
 
     selected = 1
     scroll = 1
@@ -501,29 +504,65 @@ local function main()
         local now = os.time()
 
         if os.difftime(now, last_refresh) >= interval then
-            processes = get_processes()
+            local updated = get_processes()
 
-            if #processes == 0 then
-                selected = 1
-                scroll = 1
-            else
-                selected = math.min(
-                    selected,
-                    #processes
-                )
+            -- Update CPU values without continuously moving rows.
+            local old_positions = {}
+
+            for i, p in ipairs(processes) do
+                old_positions[p.pid] = i
+            end
+
+            local updated_by_pid = {}
+
+            for _, p in ipairs(updated) do
+                updated_by_pid[p.pid] = p
+            end
+
+            local stable = {}
+
+            for _, old in ipairs(processes) do
+                local current = updated_by_pid[old.pid]
+
+                if current then
+                    stable[#stable + 1] = current
+                    updated_by_pid[old.pid] = nil
+                end
+            end
+
+            for _, p in ipairs(updated) do
+                if updated_by_pid[p.pid] then
+                    stable[#stable + 1] = p
+                    updated_by_pid[p.pid] = nil
+                end
+            end
+
+            processes = stable
+
+            -- Preserve selection by PID.
+            local selected_pid =
+                processes[selected] and processes[selected].pid
+
+            if selected_pid then
+                for i, p in ipairs(processes) do
+                    if p.pid == selected_pid then
+                        selected = i
+                        break
+                    end
+                end
             end
 
             update_scroll()
             last_refresh = now
-        end
 
-        if key then
             render()
-        elseif os.difftime(now, last_refresh) == 0 then
+        elseif key then
             render()
         end
     end
 end
+
+-- Safe execution and terminal restoration
 
 local ok, err = xpcall(main, debug.traceback)
 
