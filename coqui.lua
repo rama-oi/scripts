@@ -174,15 +174,18 @@ local list = {
         { title = "System" },
         {
             label = "Sway Exit",
-            cmd = "swaymsg exit"
+            cmd = "swaymsg exit",
+            system = true
         },
         {
             label = "Reboot",
-            cmd = "systemctl reboot"
+            cmd = "systemctl reboot",
+            system = true
         },
         {
             label = "Shutdown",
-            cmd = "systemctl poweroff"
+            cmd = "systemctl poweroff",
+            system = true
         },
     },
     [1] = {
@@ -375,7 +378,8 @@ end
 
 local height, width = 0, 0
 local separator = "─"
-local help = "[↑↓]  [←→]  [:esc]"
+local show_about = false
+local help = "[↑↓]  [:?]  [:esc]"
 local current_index = 1
 local scroll_offset = 0
 local current_list = 0
@@ -602,12 +606,6 @@ local function read_key()
         return "ESC"
     end
 
-    local byte = key:byte()
-
-    if byte >= 0 and byte <= 9 then
-        return "CTRL_" .. tostring(byte)
-    end
-
     return key
 end
 
@@ -624,11 +622,21 @@ local function handle_input()
     local key = read_key()
     if not key then return end
 
+    if show_about then
+        if key ~= "?" then
+            show_about = false
+        end
+
+        return
+    end
+
     local _, rows = get_filtered_entries()
     local count = #rows
 
     if key == "ESC" then
         running = false
+    elseif key == "?" then
+        show_about = true
     elseif key == "UP" then
         current_index = current_index - 1
     elseif key == "DOWN" then
@@ -700,7 +708,7 @@ local function render_filter()
     clear_line(3)
     io.write(
         " │ " ..
-        "\27[35m" .. label .. "\27[0m" .. query ..
+        "\27[1;35m" .. label .. "\27[0m" .. query ..
         string.rep(" ", padding) ..
         " │ "
     )
@@ -711,27 +719,17 @@ end
 
 local function render_footer()
     clear_line(height - 2)
-    io.write("  " .. string.rep(separator, width - 4))
+    io.write("  " .. string.rep("-", width - 4))
 
     io.write()
 
     clear_line(height - 1)
-    io.write("  " .. "\27[35m" .. help .. "\27[0m")
+    io.write("  " .. "\27[1;35m" .. help .. "\27[0m")
 
     clear_line(height)
 end
 
-local function render()
-    update_terminal_size()
-
-    if not height or not width or height < 8 or width < 20 then
-        return
-    end
-
-    clear()
-
-    render_filter()
-
+local function render_list()
     local filtered, rows = get_filtered_entries()
 
     local visible_rows = math.max(1, height - 7)
@@ -777,6 +775,13 @@ local function render()
                 string.rep(" ", padding) ..
                 "\27[0m"
             )
+        elseif row.item and row.item.system then
+            io.write(
+                "  " .. "\27[1m" ..
+                content ..
+                "\27[0m" ..
+                string.rep(" ", padding)
+            )
         else
             io.write("  " .. content .. string.rep(" ", padding))
         end
@@ -788,13 +793,52 @@ local function render()
         clear_line(screen_row)
         screen_row = screen_row + 1
     end
+end
 
-    render_footer()
-
+local function set_filter()
     local cursor_col = math.min(4 + #("Filter: ") + #query, width - 2)
 
     io.write("\27[3;" .. cursor_col .. "H")
     io.write("\27[?25h")
+end
+
+local function render_about()
+    local name_line = "COQUI"
+    local author_line = "by Rama @ 2027"
+    local instructions_line = "[press any key to continue]"
+
+    clear_line(height / 2 - 2)
+    io.write(string.rep(" ", (width / 2) - (#name_line / 2)) .. "\27[1;35m" .. name_line .. "\27[0m")
+
+    clear_line(height / 2 - 1)
+    io.write(string.rep(" ", (width / 2) - (#author_line / 2)) .. "\27[1;35m" .. author_line .. "\27[0m")
+
+    clear_line(height / 2 + 1)
+    io.write(string.rep(" ", (width / 2) - (#instructions_line / 2)) .. instructions_line)
+end
+
+local function render()
+    update_terminal_size()
+
+    if not height or not width or height < 8 or width < 20 then
+        return
+    end
+
+    clear()
+
+    if show_about then
+        render_about()
+
+        render_footer()
+    else
+        render_filter()
+
+        render_list()
+
+        render_footer()
+
+        set_filter()
+    end
 
     io.flush()
 end
