@@ -1,3 +1,5 @@
+-- Utilities
+
 local function command(cmd)
     local pipe = io.popen(cmd .. " 2>/dev/null")
     if not pipe then return "Unknown" end
@@ -19,6 +21,17 @@ local function readfile(path)
     return data
 end
 
+local function trim(value)
+    if not value then return "Unknown" end
+    return value:gsub("^%s*(.-)%s*$", "%1")
+end
+
+local function gib(bytes)
+    return string.format("%.2f GiB", bytes / 1073741824)
+end
+
+-- Operating system
+
 local function detect_os()
     local release = readfile("/etc/os-release")
 
@@ -27,18 +40,52 @@ local function detect_os()
         if name then return name end
     end
 
-    local result = command("uname -s")
-
-    if result == "Unknown" then
-        return command("ver")
-    end
-
-    return result
+    return command("uname -s")
 end
 
 local function detect_kernel()
-    return command("uname -r")
+    return "Linux " .. command("uname -r")
 end
+
+-- Host / hardware model
+
+local function detect_host()
+    local vendor = readfile(
+        "/sys/devices/virtual/dmi/id/sys_vendor"
+    )
+
+    local model = readfile(
+        "/sys/devices/virtual/dmi/id/product_name"
+    )
+
+    local version = readfile(
+        "/sys/devices/virtual/dmi/id/product_version"
+    )
+
+    vendor = trim(vendor)
+    model = trim(model)
+    version = trim(version)
+
+    if model ~= "Unknown" then
+        local result = model
+
+        if vendor ~= "Unknown"
+            and not model:lower():find(vendor:lower(), 1, true)
+        then
+            result = vendor .. " " .. model
+        end
+
+        if version ~= "Unknown" and version ~= "1.0" then
+            result = result .. " (" .. version .. ")"
+        end
+
+        return result
+    end
+
+    return command("hostname")
+end
+
+-- CPU
 
 local function detect_cpu()
     local cpu = command(
@@ -47,33 +94,33 @@ local function detect_cpu()
 
     cpu = cpu:match(":%s*(.+)") or cpu
 
-    if cpu == "Unknown" then
-        cpu = command(
-            "sysctl -n machdep.cpu.brand_string"
-        )
-    end
-
     return cpu
 end
 
+-- GPU
+
 local function detect_gpu()
     local gpu = command(
-        "lspci 2>/dev/null | grep -iE 'vga|3d|display'"
+        "lspci | grep -iE 'VGA compatible controller|3D controller|Display controller' | head -1"
     )
 
     if gpu == "Unknown" then
         return "Unknown"
     end
 
-    return gpu:match(":%s*(.+)") or gpu
+    gpu = gpu:match(":%s*(.+)") or gpu
+
+    -- Remove PCI revision information if present.
+    gpu = gpu:gsub("%s*%([^)]*[Rr]ev[^)]*%)", "")
+
+    return gpu
 end
+
+-- Memory
 
 local function detect_memory()
     local mem = readfile("/proc/meminfo")
-
-    if not mem then
-        return "Unavailable"
-    end
+    if not mem then return "Unavailable" end
 
     local total = tonumber(
         mem:match("MemTotal:%s+(%d+)")
@@ -87,65 +134,191 @@ local function detect_memory()
         return "Unavailable"
     end
 
-    local used = total - available
+    local used = (total - available) * 1024
 
-    return string.format(
-        "%.2f GiB / %.2f GiB",
-        used / 1048576,
-        total / 1048576
-    )
+    return gib(used) .. " / " .. gib(total * 1024)
+        .. string.format(" (%.0f%%)", used / (total * 1024) * 100)
 end
+
+-- Swap
+
+local function detect_swap()
+    local mem = readfile("/proc/meminfo")
+    if not mem then return "Unavailable" end
+
+    local total = tonumber(
+        mem:match("SwapTotal:%s+(%d+)")
+    )
+
+    local free = tonumber(
+        mem:match("SwapFree:%s+(%d+)")
+    )
+
+    if not total or not free then
+        return "Unavailable"
+    end
+
+    local used = (total - free) * 1024
+
+    return gib(used) .. " / " .. gib(total * 1024)
+        .. string.format(" (%.0f%%)",
+            total > 0 and (total - free) / total * 100 or 0)
+end
+
+-- Uptime
 
 local function detect_uptime()
     local uptime = readfile("/proc/uptime")
+    if not uptime then return "Unknown" end
 
-    if not uptime then
-        return command("uptime")
-    end
-
-    local seconds = tonumber(
-        uptime:match("^(%S+)")
-    )
-
-    if not seconds then
-        return "Unknown"
-    end
+    local seconds = tonumber(uptime:match("^(%S+)"))
+    if not seconds then return "Unknown" end
 
     local days = math.floor(seconds / 86400)
     local hours = math.floor(seconds % 86400 / 3600)
     local minutes = math.floor(seconds % 3600 / 60)
 
+    if days > 0 then
+        return string.format(
+            "%d days, %d hours, %d mins",
+            days, hours, minutes
+        )
+    end
+
     return string.format(
-        "%dd %dh %dm",
-        days,
-        hours,
-        minutes
+        "%d hours, %d mins",
+        hours, minutes
     )
 end
 
-local function detect_disk()
-    local disk = command("df -h /")
+-- Disk
 
-    if disk == "Unknown" then
-        return "Unknown"
-    end
+local function detect_disk()
+    local disk = command("df -B1 /")
 
     local line = disk:match("[^\n]+\n([^\n]+)")
-
-    if not line then
-        return "Unknown"
-    end
+    if not line then return "Unknown" end
 
     local total, used, available = line:match(
-        "%S+%s+(%S+)%s+(%S+)%s+(%S+)"
+        "%S+%s+(%d+)%s+(%d+)%s+(%d+)"
     )
 
-    if total then
-        return used .. " / " .. total
-            .. " (" .. available .. " free)"
+    if not total then return "Unknown" end
+
+    total = tonumber(total)
+    used = tonumber(used)
+    available = tonumber(available)
+
+    return string.format(
+        "%.2f GiB / %.2f GiB (%.0f%%) - ext4",
+        used / 1073741824,
+        total / 1073741824,
+        used / total * 100
+    )
+end
+
+-- Display (Sway / Wayland)
+
+local function detect_display()
+    local outputs = command("swaymsg -t get_outputs")
+
+    if outputs == "Unknown" then
+        return "Unavailable"
     end
 
-    return "Unknown"
+    local name = outputs:match('"name"%s*:%s*"([^"]+)"')
+    local make = outputs:match('"make"%s*:%s*"([^"]+)"')
+    local model = outputs:match('"model"%s*:%s*"([^"]+)"')
+
+    local width = tonumber(
+        outputs:match('"width"%s*:%s*(%d+)')
+    )
+
+    local height = tonumber(
+        outputs:match('"height"%s*:%s*(%d+)')
+    )
+
+    local refresh = tonumber(
+        outputs:match('"refresh"%s*:%s*(%d+)')
+    )
+
+    local scale = tonumber(
+        outputs:match('"scale"%s*:%s*([%d%.]+)')
+    )
+
+    local description = model or name or "Unknown"
+
+    if make and make ~= "" and make ~= "Unknown" then
+        description = make .. " " .. description
+    end
+
+    if width and height then
+        description = description .. ": "
+            .. width .. "x" .. height
+    end
+
+    if scale then
+        description = description .. " @ "
+            .. scale .. "x"
+    end
+
+    if refresh then
+        description = description .. string.format(
+            ", %.0f Hz", refresh / 1000
+        )
+    end
+
+    return description
+end
+
+-- Network / local IP
+
+local function detect_ip()
+    local route = command("ip -o -4 route get 1.1.1.1")
+
+    if route == "Unknown" then
+        return "Unavailable"
+    end
+
+    local interface = route:match("dev%s+(%S+)")
+    local address = route:match("src%s+(%S+)")
+
+    if not interface or not address then
+        return "Unavailable"
+    end
+
+    local addresses = command(
+        "ip -o -4 addr show dev " .. interface
+    )
+
+    local cidr = addresses:match("inet%s+([%d%.]+/%d+)")
+
+    return interface .. ": " .. (cidr or address)
+end
+
+-- Battery
+
+local function detect_battery()
+    local battery = command(
+        "for d in /sys/class/power_supply/BAT*; do "
+        .. "if [ -f \"$d/capacity\" ]; then "
+        .. "echo \"$(basename \"$d\") "
+        .. "$(cat \"$d/capacity\") "
+        .. "$(cat \"$d/status\")\"; break; "
+        .. "fi; done"
+    )
+
+    if battery == "Unknown" then
+        return "Not detected"
+    end
+
+    local name, capacity, status = battery:match(
+        "^(%S+)%s+(%d+)%s+(.+)$"
+    )
+
+    if not capacity then return "Unavailable" end
+
+    return capacity .. "% [" .. status .. "]"
 end
 
 -- Terminal colors
@@ -155,30 +328,38 @@ local cyan = "\27[36m"
 local green = "\27[32m"
 local bold = "\27[1m"
 
--- System information list
+-- Collect system information
 
 local info = {
     {"OS", detect_os()},
+    {"Host", detect_host()},
     {"Kernel", detect_kernel()},
+    {"Uptime", detect_uptime()},
+    {"Display", detect_display()},
     {"CPU", detect_cpu()},
     {"GPU", detect_gpu()},
     {"Memory", detect_memory()},
-    {"Disk", detect_disk()},
-    {"Uptime", detect_uptime()}
+    {"Swap", detect_swap()},
+    {"Disk (/)", detect_disk()},
+    {"Local IP", detect_ip()},
+    {"Battery", detect_battery()},
 }
 
--- Display
+-- Display results
+
+local max_label = 0
+
+-- for _, item in ipairs(info) do
+--     max_label = math.max(max_label, #item[1])
+-- end
 
 for _, item in ipairs(info) do
-    io.write(cyan .. reset)
-
     io.write(
-        green
-        .. string.format("%-10s", item[1] .. ":")
-        .. reset
+        green .. bold
+        .. string.format("%-" .. max_label .. "s", item[1] .. ":")
+        .. reset .. " "
+        .. item[2] .. "\n"
     )
-
-    io.write(item[2] .. "\n")
 end
 
 print()
