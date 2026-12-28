@@ -8,7 +8,7 @@ local selected = 1
 local scroll = 1
 local processes = {}
 
-local help = "[↑↓] Navigate  [:q] Quit  [:esc] Exit"
+local help = "[↑↓] Navigate  [:t] Terminate process  [:esc] Exit"
 
 local C = {
     reset = "\27[0m",
@@ -134,7 +134,11 @@ local function get_processes()
     local result = {}
     local total_cpu = get_total_cpu()
 
-    for pid in io.popen("ls -1 /proc 2>/dev/null"):lines() do
+    local pipe = io.popen("ls -1 /proc 2>/dev/null")
+
+    if not pipe then return result end
+
+    for pid in pipe:lines() do
         if pid:match("^%d+$") then
             local base = "/proc/" .. pid
 
@@ -207,15 +211,42 @@ local function get_processes()
         end
     end
 
+    pipe:close()
+
     return result
 end
 
--- Stable CPU sorting
+-- Process ordering by memory usage
 
-local function sort_processes()
-    table.sort(processes, function(a, b)
-        return a.cpu > b.cpu
+local function update_processes()
+    local updated = get_processes()
+
+    table.sort(updated, function(a, b)
+        return a.memb > b.memb
     end)
+
+    processes = updated
+end
+
+-- Process termination
+
+local function terminate_process()
+    local process = processes[selected]
+
+    if not process then return end
+
+    local pid = tonumber(process.pid)
+
+    if not pid or pid <= 1 then return end
+
+    -- Send SIGTERM without involving a shell.
+    local ok, _, code = os.execute(
+        "kill -TERM " .. math.floor(pid) .. " 2>/dev/null"
+    )
+
+    if ok == true or code == 0 then
+        -- The next refresh will remove the process if it exits.
+    end
 end
 
 -- String formatting
@@ -310,8 +341,8 @@ local function read_key()
         return nil
     end
 
-    if c == "q" or c == "Q" then
-        return "QUIT"
+    if c == "t" or c == "T" then
+        return "TERMINATE"
     end
 
     return nil
@@ -350,8 +381,7 @@ local function render()
     print_at(
         1,
         C.bold .. C.accent ..
-        "LUATOP" .. C.reset ..
-        C.gray .. "  Linux Process Monitor" .. C.reset
+        "Linux Process Monitor" .. C.reset
     )
 
     print_at(
@@ -434,9 +464,6 @@ local function render()
                 cpu_color .. cpu_text .. C.reset ..
                 command_text
 
-            -- Highlight the entire row, including COMMAND.
-            -- Reset CPU color before applying the selection style.
-
             if index == selected then
                 print_at(
                     screen_row,
@@ -479,7 +506,6 @@ local function main()
     cpu_count = get_cpu_count()
 
     processes = get_processes()
-    sort_processes()
 
     selected = 1
     scroll = 1
@@ -491,7 +517,7 @@ local function main()
     while true do
         local key = read_key()
 
-        if key == "ESC" or key == "QUIT" then
+        if key == "ESC" then
             break
 
         elseif key == "UP" then
@@ -499,57 +525,21 @@ local function main()
 
         elseif key == "DOWN" then
             move_selection(1)
+
+        elseif key == "TERMINATE" then
+            terminate_process()
         end
 
         local now = os.time()
 
         if os.difftime(now, last_refresh) >= interval then
-            local updated = get_processes()
+            update_processes()
 
-            -- Update CPU values without continuously moving rows.
-            local old_positions = {}
-
-            for i, p in ipairs(processes) do
-                old_positions[p.pid] = i
-            end
-
-            local updated_by_pid = {}
-
-            for _, p in ipairs(updated) do
-                updated_by_pid[p.pid] = p
-            end
-
-            local stable = {}
-
-            for _, old in ipairs(processes) do
-                local current = updated_by_pid[old.pid]
-
-                if current then
-                    stable[#stable + 1] = current
-                    updated_by_pid[old.pid] = nil
-                end
-            end
-
-            for _, p in ipairs(updated) do
-                if updated_by_pid[p.pid] then
-                    stable[#stable + 1] = p
-                    updated_by_pid[p.pid] = nil
-                end
-            end
-
-            processes = stable
-
-            -- Preserve selection by PID.
-            local selected_pid =
-                processes[selected] and processes[selected].pid
-
-            if selected_pid then
-                for i, p in ipairs(processes) do
-                    if p.pid == selected_pid then
-                        selected = i
-                        break
-                    end
-                end
+            if #processes == 0 then
+                selected = 1
+                scroll = 1
+            else
+                selected = math.min(selected, #processes)
             end
 
             update_scroll()
