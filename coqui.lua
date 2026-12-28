@@ -1,7 +1,10 @@
+#!/usr/bin/env lua
+
 local script = debug.getinfo(1, "S").source:sub(2)
 local script_dir = script:match("(.*/)") or "./"
 
 local list = dofile(script_dir .. "coqui_conf.lua")
+local lotus = dofile(script_dir .. "lotus.lua")
 
 local function get_terminal_size()
     local handle = io.popen("stty size 2>/dev/null")
@@ -349,7 +352,7 @@ local function render_filter()
     clear_line(3)
     io.write(
         " │ " ..
-        "\27[1;35m" .. label .. "\27[0m" .. query ..
+        "\27[1;" .. lotus.accent .. "m" .. label .. "\27[0m" .. query ..
         string.rep(" ", padding) ..
         " │ "
     )
@@ -365,7 +368,7 @@ local function render_footer()
     io.write()
 
     clear_line(height - 1)
-    io.write("  " .. "\27[1;35m" .. help .. "\27[0m")
+    io.write("  " .. "\27[1;" .. lotus.accent .. "m" .. help .. "\27[0m")
 
     clear_line(height)
 end
@@ -411,7 +414,7 @@ local function render_list()
 
         if selected and not row.calculation then
             io.write(
-                " " .. "\27[30;1;45m" ..
+                " " .. "\27[" .. lotus.accent_text .. ";1;" .. lotus.accent_bk .. "m" ..
                 " " .. content ..
                 string.rep(" ", padding) ..
                 "\27[0m"
@@ -449,10 +452,11 @@ local function render_about()
     local instructions_line = "[press any key to continue]"
 
     clear_line(height / 2 - 2)
-    io.write(string.rep(" ", (width / 2) - (#name_line / 2)) .. "\27[1;35m" .. name_line .. "\27[0m")
+    io.write(string.rep(" ", (width / 2) - (#name_line / 2)) .. "\27[1;" .. lotus.accent .. "m" .. name_line .. "\27[0m")
 
     clear_line(height / 2 - 1)
-    io.write(string.rep(" ", (width / 2) - (#author_line / 2)) .. "\27[1;35m" .. author_line .. "\27[0m")
+    io.write(string.rep(" ", (width / 2) - (#author_line / 2)) ..
+        "\27[1;" .. lotus.accent .. "m" .. author_line .. "\27[0m")
 
     clear_line(height / 2 + 1)
     io.write(string.rep(" ", (width / 2) - (#instructions_line / 2)) .. instructions_line)

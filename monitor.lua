@@ -1,5 +1,10 @@
 #!/usr/bin/env lua
 
+local script = debug.getinfo(1, "S").source:sub(2)
+local script_dir = script:match("(.*/)") or "./"
+
+local lotus = dofile(script_dir .. "lotus.lua")
+
 local interval = 1
 local previous_cpu = {}
 local cpu_count = 1
@@ -13,8 +18,8 @@ local help = "[↑↓] Navigate  [:t] Terminate process  [:esc] Exit"
 local C = {
     reset = "\27[0m",
     bold = "\27[1m",
-    accent = "\27[1;35m",
-    selected = "\27[30;1;45m",
+    accent = "\27[" .. lotus.accent .. ";1m",
+    selected = "\27[" .. lotus.accent_text .. ";" .. lotus.accent_bk .. ";1m",
     green = "\27[32m",
     yellow = "\27[33m",
     red = "\27[31m",
@@ -379,13 +384,13 @@ local function render()
     -- Header
 
     print_at(
-        1,
+        2,
         C.bold .. C.accent ..
         "Linux Process Monitor" .. C.reset
     )
 
     print_at(
-        2,
+        3,
         string.format(
             "Processes: %d | CPU cores: %d | Refresh: %ds | Selected: %d/%d",
             #processes,
@@ -396,7 +401,7 @@ local function render()
         )
     )
 
-    separator(3)
+    separator(5)
 
     -- Column widths
 
@@ -425,14 +430,14 @@ local function render()
         pad("COMMAND", command_w)
     )
 
-    print_at(4, C.accent .. headings .. C.reset)
+    print_at(6, C.accent .. headings .. C.reset)
 
-    separator(5)
+    separator(7)
 
     -- Fixed process viewport
 
     for line = 0, visible - 1 do
-        local screen_row = 6 + line
+        local screen_row = 8 + line
         local index = scroll + line
         local p = processes[index]
 

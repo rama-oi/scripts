@@ -1,3 +1,10 @@
+#!/usr/bin/env lua
+
+local script = debug.getinfo(1, "S").source:sub(2)
+local script_dir = script:match("(.*/)") or "./"
+
+local lotus = dofile(script_dir .. "lotus.lua")
+
 -- Utilities
 
 local function command(cmd)
@@ -324,9 +331,6 @@ end
 -- Terminal colors
 
 local reset = "\27[0m"
-local yellow = "\27[33m"
-local accent = "\27[35m"
-local bold = "\27[1m"
 
 -- Collect system information
 
@@ -365,11 +369,11 @@ local function render()
   ▒▒▒▒▒    ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒    ▒▒▒▒▒▒▒     ▒▒▒▒▒▒▒▒▒
 ]]
 
-    print(accent .. logo .. reset)
+    print("\27[" .. lotus.accent .. "m" .. logo .. reset)
 
     for _, item in ipairs(info) do
         io.write(
-            accent .. bold ..
+            "\27[" .. lotus.accent .. ";1m" ..
             "  "
             .. string.format("%-" .. indentation .. "s", item[1] .. ":")
             .. reset .. "  "
@@ -383,7 +387,7 @@ local function wait_for_key()
 
     os.execute("stty -echo -icanon min 1 time 0")
 
-    io.write("\n" .. yellow .. "  [press any key to continue]  " .. reset)
+    io.write("\n" .. "\27[" .. lotus.accent_2 .. ";1m" .. "  [press any key to continue]  " .. reset)
     io.flush()
 
     io.read(1)
@@ -396,5 +400,9 @@ local function wait_for_key()
     io.flush()
 end
 
-render()
-wait_for_key()
+local function main()
+    render()
+    wait_for_key()
+end
+
+main()
