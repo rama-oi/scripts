@@ -324,42 +324,61 @@ end
 -- Terminal colors
 
 local reset = "\27[0m"
-local cyan = "\27[36m"
+local yellow = "\27[33m"
 local green = "\27[32m"
 local bold = "\27[1m"
 
 -- Collect system information
 
 local info = {
-    {"OS", detect_os()},
-    {"Host", detect_host()},
-    {"Kernel", detect_kernel()},
-    {"Uptime", detect_uptime()},
-    {"Display", detect_display()},
-    {"CPU", detect_cpu()},
-    {"GPU", detect_gpu()},
-    {"Memory", detect_memory()},
-    {"Swap", detect_swap()},
-    {"Disk (/)", detect_disk()},
-    {"Local IP", detect_ip()},
-    {"Battery", detect_battery()},
+    { "OS",       detect_os() },
+    { "Host",     detect_host() },
+    { "Kernel",   detect_kernel() },
+    { "Uptime",   detect_uptime() },
+    { "Display",  detect_display() },
+    { "CPU",      detect_cpu() },
+    { "GPU",      detect_gpu() },
+    { "Memory",   detect_memory() },
+    { "Swap",     detect_swap() },
+    { "Disk (/)", detect_disk() },
+    { "Local IP", detect_ip() },
+    { "Battery",  detect_battery() },
 }
 
 -- Display results
 
-local max_label = 0
+local indentation = 0
 
--- for _, item in ipairs(info) do
---     max_label = math.max(max_label, #item[1])
--- end
+local function render()
+    io.write("\27[2J\27[H")
 
-for _, item in ipairs(info) do
-    io.write(
-        green .. bold
-        .. string.format("%-" .. max_label .. "s", item[1] .. ":")
-        .. reset .. " "
-        .. item[2] .. "\n"
-    )
+    for _, item in ipairs(info) do
+        io.write(
+            green .. bold
+            .. string.format("%-" .. indentation .. "s", item[1] .. ":")
+            .. reset .. " "
+            .. item[2] .. "\n"
+        )
+    end
 end
 
-print()
+local function wait_for_key()
+    local old_settings = command("stty -g")
+
+    os.execute("stty -echo -icanon min 1 time 0")
+
+    io.write("\n" .. yellow .. "[press any key to continue]" .. reset)
+    io.flush()
+
+    io.read(1)
+
+    if old_settings ~= "Unknown" then
+        os.execute("stty " .. old_settings)
+    end
+
+    io.write("\27[2J\27[H")
+    io.flush()
+end
+
+render()
+wait_for_key()
