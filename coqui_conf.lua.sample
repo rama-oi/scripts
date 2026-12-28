@@ -1,0 +1,15 @@
+return {
+    [0] = {
+        { title = "Browsers" },
+        {
+            label = "Brave",
+            cmd = "brave-origin"
+        },
+    },
+    [1] = {
+        {
+            label = "DOS :: Nibbles",
+            cmd = "foot -e dosbox-x -conf ~/emu/config/dosbox_dos_nibbles.conf"
+        },
+    },
+}
