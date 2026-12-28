@@ -325,7 +325,7 @@ end
 
 local reset = "\27[0m"
 local yellow = "\27[33m"
-local green = "\27[32m"
+local accent = "\27[35m"
 local bold = "\27[1m"
 
 -- Collect system information
@@ -352,12 +352,28 @@ local indentation = 0
 local function render()
     io.write("\27[2J\27[H")
 
+    print("")
+
+    local logo = [[
+   ██████   █████  ███                 ███████     █████████
+  ▒▒██████ ▒▒███  ▒▒▒                ███▒▒▒▒▒███  ███▒▒▒▒▒███
+   ▒███▒███ ▒███  ████  █████ █████ ███     ▒▒███▒███    ▒▒▒
+   ▒███▒▒███▒███ ▒▒███ ▒▒███ ▒▒███ ▒███      ▒███▒▒█████████
+   ▒███ ▒▒██████  ▒███  ▒▒▒█████▒  ▒███      ▒███ ▒▒▒▒▒▒▒▒███
+   ▒███  ▒▒█████  ▒███   ███▒▒▒███ ▒▒███     ███  ███    ▒███
+   █████  ▒▒█████ █████ █████ █████ ▒▒▒███████▒  ▒▒█████████
+  ▒▒▒▒▒    ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒    ▒▒▒▒▒▒▒     ▒▒▒▒▒▒▒▒▒
+]]
+
+    print(accent .. logo .. reset)
+
     for _, item in ipairs(info) do
         io.write(
-            green .. bold
+            accent .. bold ..
+            "  "
             .. string.format("%-" .. indentation .. "s", item[1] .. ":")
-            .. reset .. " "
-            .. item[2] .. "\n"
+            .. reset .. "  "
+            .. item[2] .. " \n"
         )
     end
 end
@@ -367,7 +383,7 @@ local function wait_for_key()
 
     os.execute("stty -echo -icanon min 1 time 0")
 
-    io.write("\n" .. yellow .. "[press any key to continue]" .. reset)
+    io.write("\n" .. yellow .. "  [press any key to continue]  " .. reset)
     io.flush()
 
     io.read(1)
